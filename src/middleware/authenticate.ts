@@ -38,6 +38,12 @@ export const authenticate: RequestHandler = (req, _res, next) => {
   const token = header.slice('Bearer '.length).trim();
   try {
     const payload = verifyAccessToken(token);
+    // Defense in depth: a payload without a tenantId would leave req.tenantId
+    // undefined and tenant-scoped queries silently unscoped. No legitimate
+    // tenant access token lacks it.
+    if (!payload.tenantId) {
+      return next(ApiError.unauthorized('Invalid or expired access token'));
+    }
     req.auth = payload;
     req.tenantId = payload.tenantId;
     return next();

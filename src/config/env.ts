@@ -38,6 +38,15 @@ const envSchema = z.object({
   // BullMQ worker concurrency (jobs processed in parallel per worker process).
   JOB_CONCURRENCY: z.coerce.number().default(1),
 
+  // Platform super-admin console (optional — the /admin API rejects with 503
+  // until all three are set). JWT_ADMIN_SECRET must differ from the tenant
+  // access secret so an admin token can never pass tenant `authenticate`
+  // (a tenantId-less payload there would leave queries unscoped).
+  SUPERADMIN_EMAIL: z.string().optional(),
+  SUPERADMIN_PASSWORD: z.string().optional(),
+  JWT_ADMIN_SECRET: z.string().optional(),
+  JWT_ADMIN_EXPIRES_IN: z.string().default('12h'),
+
   // SSLCommerz subscription payments (optional — falls back to a disabled gateway).
   SSLCOMMERZ_STORE_ID: z.string().optional(),
   SSLCOMMERZ_STORE_PASSWD: z.string().optional(),

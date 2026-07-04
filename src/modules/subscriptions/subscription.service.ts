@@ -1,4 +1,5 @@
 import { Tenant, TenantDoc } from '../tenants/tenant.model';
+import { Payment, PaymentDoc } from './payment.model';
 import { User } from '../users/user.model';
 import { PLAN_FEATURES, Plan, PlanFeatures } from '../../config/planFeatures';
 import { withTenant } from '../../db/tenantScope.plugin';
@@ -43,8 +44,28 @@ function toView(tenant: TenantDoc): SubscriptionView {
   };
 }
 
-/** Apply a plan to a tenant, realigning all derived limits from the maps. */
-async function applyPlan(
+/** Best-effort payment audit row — a failed write must never fail the IPN. */
+async function recordPayment(
+  fields: Pick<PaymentDoc, 'status'> &
+    Partial<Pick<PaymentDoc, 'valId' | 'plan' | 'amount' | 'reason'>> & {
+      tenantId: string;
+      tranId: string;
+    },
+): Promise<void> {
+  try {
+    await Payment.create(fields);
+  } catch (err) {
+    logger.error(`Failed to record payment ${fields.tranId}: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * Apply a plan to a tenant, realigning all derived limits from the maps.
+ * Exported for the platform admin module — reuse this (never a raw Tenant
+ * update) so limits stay aligned and the subscription-enforcement cache is
+ * cleared, making plan/status changes take effect immediately.
+ */
+export async function applyPlan(
   tenantId: string,
   plan: Plan,
   patch: Partial<Pick<TenantDoc, 'subscriptionStatus' | 'subscriptionExpiresAt'>> = {},
@@ -148,6 +169,13 @@ export const subscriptionService = {
     const markPastDue = async (why: string) => {
       await Tenant.updateOne({ _id: tenantId }, { subscriptionStatus: 'past_due' });
       await cacheDel(tenantCacheKey(tenantId, 'subscription'));
+      await recordPayment({
+        tenantId,
+        tranId: payload.tran_id,
+        valId: payload.val_id,
+        status: 'rejected',
+        reason: why,
+      });
       logger.warn(`Subscription payment rejected for tenant ${tenantId} (${payload.tran_id}): ${why}`);
     };
 
@@ -174,6 +202,14 @@ export const subscriptionService = {
     await applyPlan(tenantId, plan, {
       subscriptionStatus: 'active',
       subscriptionExpiresAt: expiresAt,
+    });
+    await recordPayment({
+      tenantId,
+      tranId: payload.tran_id,
+      valId: payload.val_id,
+      plan,
+      amount: result.amount,
+      status: 'valid',
     });
     logger.info(`Subscription ${plan} active for tenant ${tenantId} until ${expiresAt.toISOString()}`);
   },
