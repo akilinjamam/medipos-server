@@ -13,9 +13,11 @@ export const notFoundHandler: RequestHandler = (req, _res, next) => {
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   if (err instanceof ApiError) {
+    // `undefined` code/details are dropped by JSON.stringify, so responses
+    // without them are unchanged.
     return res
       .status(err.statusCode)
-      .json({ error: { message: err.message, details: err.details } });
+      .json({ error: { message: err.message, code: err.code, details: err.details } });
   }
 
   if (err instanceof ZodError) {

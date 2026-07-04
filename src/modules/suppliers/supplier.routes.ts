@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { supplierController } from './supplier.controller';
 import { authenticate } from '../../middleware/authenticate';
+import { requireActiveSubscription } from '../../middleware/requireActiveSubscription';
 import { requireRole } from '../../middleware/requireRole';
 
 /**
@@ -8,7 +9,7 @@ import { requireRole } from '../../middleware/requireRole';
  */
 const router = Router();
 
-router.use(authenticate);
+router.use(authenticate, requireActiveSubscription);
 
 router.get('/', supplierController.list);
 router.get('/:id', supplierController.getById);

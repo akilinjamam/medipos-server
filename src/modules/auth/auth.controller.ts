@@ -4,6 +4,7 @@ import { ApiError } from '../../utils/ApiError';
 import { isProd } from '../../config/env';
 import { authService } from './auth.service';
 import {
+  signupSchema,
   registerSchema,
   loginSchema,
   updateProfileSchema,
@@ -24,6 +25,13 @@ const refreshCookieOptions: CookieOptions = {
 };
 
 export const authController = {
+  signup: asyncHandler(async (req: Request, res: Response) => {
+    const input = signupSchema.parse(req.body);
+    const { user, accessToken, refreshToken, tenant } = await authService.signup(input);
+    res.cookie(REFRESH_COOKIE, refreshToken, refreshCookieOptions);
+    res.status(201).json({ data: { user, accessToken, tenant } });
+  }),
+
   register: asyncHandler(async (req: Request, res: Response) => {
     const input = registerSchema.parse(req.body);
     const { user, accessToken, refreshToken } = await authService.register(input);

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { transferController } from './transfer.controller';
 import { authenticate } from '../../middleware/authenticate';
+import { requireActiveSubscription } from '../../middleware/requireActiveSubscription';
 import { requireRole } from '../../middleware/requireRole';
 
 /**
@@ -10,7 +11,7 @@ import { requireRole } from '../../middleware/requireRole';
  */
 const router = Router();
 
-router.use(authenticate);
+router.use(authenticate, requireActiveSubscription);
 
 router.get('/', transferController.list);
 router.post('/', requireRole('owner', 'manager'), transferController.create);

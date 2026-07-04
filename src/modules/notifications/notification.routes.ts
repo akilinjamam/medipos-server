@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { notificationController } from './notification.controller';
 import { authenticate } from '../../middleware/authenticate';
+import { requireActiveSubscription } from '../../middleware/requireActiveSubscription';
 import { requireRole } from '../../middleware/requireRole';
 import { resolveTenant } from '../../middleware/resolveTenant';
 import { requireFeature } from '../../middleware/requireFeature';
@@ -13,7 +14,7 @@ import { requireFeature } from '../../middleware/requireFeature';
  */
 const router = Router();
 
-router.use(authenticate, resolveTenant, requireFeature('smsAlerts'));
+router.use(authenticate, requireActiveSubscription, resolveTenant, requireFeature('smsAlerts'));
 
 router.post('/expiry-alerts', requireRole('owner', 'manager'), notificationController.triggerExpiryAlerts);
 router.post('/due-reminders', requireRole('owner', 'manager'), notificationController.triggerDueReminders);

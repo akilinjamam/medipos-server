@@ -6,12 +6,15 @@ export class ApiError extends Error {
   public readonly statusCode: number;
   public readonly isOperational: boolean;
   public readonly details?: unknown;
+  /** Machine-readable code clients can branch on (e.g. SUBSCRIPTION_EXPIRED). */
+  public readonly code?: string;
 
-  constructor(statusCode: number, message: string, details?: unknown) {
+  constructor(statusCode: number, message: string, details?: unknown, code?: string) {
     super(message);
     this.statusCode = statusCode;
     this.isOperational = true;
     this.details = details;
+    this.code = code;
     Object.setPrototypeOf(this, ApiError.prototype);
   }
 
@@ -21,6 +24,10 @@ export class ApiError extends Error {
 
   static unauthorized(message = 'Unauthorized') {
     return new ApiError(401, message);
+  }
+
+  static paymentRequired(message = 'Payment required', code?: string, details?: unknown) {
+    return new ApiError(402, message, details, code);
   }
 
   static forbidden(message = 'Forbidden') {

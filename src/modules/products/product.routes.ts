@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { productController } from './product.controller';
 import { authenticate } from '../../middleware/authenticate';
+import { requireActiveSubscription } from '../../middleware/requireActiveSubscription';
 import { requireRole } from '../../middleware/requireRole';
 
 /**
@@ -9,7 +10,7 @@ import { requireRole } from '../../middleware/requireRole';
  */
 const router = Router();
 
-router.use(authenticate);
+router.use(authenticate, requireActiveSubscription);
 
 router.get('/', productController.list);
 router.get('/pdf', productController.exportPdf);

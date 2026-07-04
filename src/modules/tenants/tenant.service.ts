@@ -1,12 +1,10 @@
 import { Tenant, TenantDoc, TenantBranding } from './tenant.model';
 import { generateTenantCode } from './tenantCode';
+import { trialEndsAt } from '../subscriptions/subscription.config';
+import { cacheDel, tenantCacheKey } from '../../utils/cache';
 import { PLAN_FEATURES, PlanFeatures, Plan } from '../../config/planFeatures';
 import { ApiError } from '../../utils/ApiError';
-import {
-  CreateTenantInput,
-  UpdateTenantInput,
-  UpdateBrandingInput,
-} from './tenant.validation';
+import { CreateTenantInput, UpdateTenantInput, UpdateBrandingInput } from './tenant.validation';
 
 /**
  * Public shape of a tenant for the dashboard's `/tenants/me`. We serialise
@@ -28,7 +26,7 @@ export interface CurrentTenant {
   features: PlanFeatures;
 }
 
-function toCurrentTenant(tenant: TenantDoc): CurrentTenant {
+export function toCurrentTenant(tenant: TenantDoc): CurrentTenant {
   return {
     id: String(tenant._id),
     name: tenant.name,
@@ -61,6 +59,9 @@ export const tenantService = {
           // Seed limits from the plan's feature map unless explicitly overridden.
           branchLimit: input.branchLimit ?? defaultBranchLimit(plan),
           userLimit: input.userLimit ?? 3,
+          // Every new tenant starts a real, expiring trial (status defaults to
+          // 'trialing'); the auto-downgrade cron lapses it if never paid.
+          subscriptionExpiresAt: trialEndsAt(),
         });
       } catch (err) {
         if ((err as { code?: number }).code !== 11000) throw err;
@@ -104,6 +105,9 @@ export const tenantService = {
   async update(id: string, input: UpdateTenantInput): Promise<TenantDoc> {
     const tenant = await Tenant.findByIdAndUpdate(id, input, { new: true, runValidators: true });
     if (!tenant) throw ApiError.notFound('Tenant not found');
+    // Admin edits can change subscriptionStatus/expiresAt — drop the
+    // enforcement middleware's cached snapshot so they take effect immediately.
+    await cacheDel(tenantCacheKey(id, 'subscription'));
     return tenant;
   },
 
@@ -120,9 +124,7 @@ export const tenantService = {
    * explicit empty strings). Gating to Platinum is enforced at the route.
    */
   async updateBranding(id: string, input: UpdateBrandingInput): Promise<TenantBranding> {
-    const $set = Object.fromEntries(
-      Object.entries(input).map(([k, v]) => [`branding.${k}`, v]),
-    );
+    const $set = Object.fromEntries(Object.entries(input).map(([k, v]) => [`branding.${k}`, v]));
     const tenant = await Tenant.findByIdAndUpdate(
       id,
       { $set },
@@ -133,7 +135,7 @@ export const tenantService = {
   },
 };
 
-function defaultBranchLimit(plan: Plan): number {
+export function defaultBranchLimit(plan: Plan): number {
   const limit = PLAN_FEATURES[plan].branches;
   return Number.isFinite(limit) ? limit : 9999;
 }

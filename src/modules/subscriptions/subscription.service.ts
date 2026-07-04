@@ -9,10 +9,18 @@ import { ChangePlanInput, InitiatePaymentInput, WebhookInput } from './subscript
 import { PLAN_PRICES, USER_LIMIT } from './subscription.config';
 import { sslcommerzGateway } from './sslcommerz.gateway';
 import { smsGateway } from '../notifications/sms.gateway';
+import { cacheDel, tenantCacheKey } from '../../utils/cache';
 
 function branchLimitFor(plan: Plan): number {
   const branches = PLAN_FEATURES[plan].branches;
   return Number.isFinite(branches) ? branches : 9999;
+}
+
+/** One billing cycle from now — used by webhook activation and dev plan changes. */
+function nextMonthlyExpiry(): Date {
+  const expiresAt = new Date();
+  expiresAt.setMonth(expiresAt.getMonth() + 1);
+  return expiresAt;
 }
 
 export interface SubscriptionView {
@@ -41,7 +49,7 @@ async function applyPlan(
   plan: Plan,
   patch: Partial<Pick<TenantDoc, 'subscriptionStatus' | 'subscriptionExpiresAt'>> = {},
 ): Promise<TenantDoc | null> {
-  return Tenant.findByIdAndUpdate(
+  const tenant = await Tenant.findByIdAndUpdate(
     tenantId,
     {
       plan,
@@ -51,6 +59,9 @@ async function applyPlan(
     },
     { new: true },
   );
+  // Drop the enforcement middleware's cached status so unblocking is immediate.
+  await cacheDel(tenantCacheKey(tenantId, 'subscription'));
+  return tenant;
 }
 
 export const subscriptionService = {
@@ -61,11 +72,20 @@ export const subscriptionService = {
   },
 
   /**
-   * Direct plan change (admin/manual path — no payment). The paid path is
-   * `initiatePayment` → SSLCommerz → `handleWebhook`.
+   * Direct plan change — dev/manual path only. When the payment gateway is
+   * configured this is rejected: otherwise a lapsed (blocked) owner could
+   * reactivate themselves for free, bypassing enforcement entirely. Without a
+   * gateway (local dev / manual billing) it applies the plan AND resets the
+   * subscription to active for one cycle, so it actually unblocks.
    */
   async changePlan(tenantId: string, input: ChangePlanInput): Promise<SubscriptionView> {
-    const tenant = await applyPlan(tenantId, input.plan);
+    if (sslcommerzGateway.isConfigured()) {
+      throw ApiError.forbidden('Plan changes require payment — use the checkout flow');
+    }
+    const tenant = await applyPlan(tenantId, input.plan, {
+      subscriptionStatus: 'active',
+      subscriptionExpiresAt: nextMonthlyExpiry(),
+    });
     if (!tenant) throw ApiError.notFound('Tenant not found');
     return toView(tenant);
   },
@@ -127,6 +147,7 @@ export const subscriptionService = {
 
     const markPastDue = async (why: string) => {
       await Tenant.updateOne({ _id: tenantId }, { subscriptionStatus: 'past_due' });
+      await cacheDel(tenantCacheKey(tenantId, 'subscription'));
       logger.warn(`Subscription payment rejected for tenant ${tenantId} (${payload.tran_id}): ${why}`);
     };
 
@@ -149,8 +170,7 @@ export const subscriptionService = {
       return markPastDue(`amount ${result.amount} != price ${PLAN_PRICES[plan]}`);
     }
 
-    const expiresAt = new Date();
-    expiresAt.setMonth(expiresAt.getMonth() + 1);
+    const expiresAt = nextMonthlyExpiry();
     await applyPlan(tenantId, plan, {
       subscriptionStatus: 'active',
       subscriptionExpiresAt: expiresAt,
@@ -159,9 +179,11 @@ export const subscriptionService = {
   },
 
   /**
-   * Cron job (design doc §10): remind owners of paid plans whose subscription
-   * expires within `withinDays` so they renew before auto-downgrade. Iterates
-   * the global Tenant collection (not tenant-scoped). Returns how many reminded.
+   * Cron job (design doc §10): remind owners whose subscription or trial
+   * expires within `withinDays` so they renew/subscribe before auto-downgrade.
+   * Trials are included regardless of plan (silver is a paid tier too — a
+   * silver trial still needs a first payment). Iterates the global Tenant
+   * collection (not tenant-scoped). Returns how many reminded.
    */
   async runRenewalReminders(withinDays = 7): Promise<number> {
     const now = new Date();
@@ -169,9 +191,9 @@ export const subscriptionService = {
     cutoff.setDate(cutoff.getDate() + withinDays);
 
     const tenants = await Tenant.find({
-      plan: { $ne: 'silver' },
-      subscriptionStatus: { $in: ['active', 'past_due'] },
+      subscriptionStatus: { $in: ['active', 'past_due', 'trialing'] },
       subscriptionExpiresAt: { $gte: now, $lte: cutoff },
+      $or: [{ plan: { $ne: 'silver' } }, { subscriptionStatus: 'trialing' }],
     });
 
     let reminded = 0;
@@ -182,31 +204,39 @@ export const subscriptionService = {
       );
       if (!owner?.phone) continue;
       const on = tenant.subscriptionExpiresAt?.toISOString().slice(0, 10) ?? 'soon';
-      await smsGateway.send({
-        to: owner.phone,
-        body: `MediPOS: your ${tenant.plan} subscription expires on ${on}. Please renew to avoid downgrade to Silver.`,
-      });
+      const body =
+        tenant.subscriptionStatus === 'trialing'
+          ? `MediPOS: your free trial ends on ${on}. Subscribe to keep full access.`
+          : `MediPOS: your ${tenant.plan} subscription expires on ${on}. Please renew to avoid downgrade to Silver.`;
+      await smsGateway.send({ to: owner.phone, body });
       reminded += 1;
     }
     return reminded;
   },
 
   /**
-   * Cron job (design doc §10): auto-downgrade any paid plan whose subscription
-   * has lapsed (expiry passed and not renewed) to the free Silver tier and mark
-   * it canceled. Limits realign via `applyPlan`; existing branches/users over
-   * the new cap are kept (only new creation is blocked). Returns how many.
+   * Cron job (design doc §10): auto-downgrade any subscription that has lapsed
+   * (expiry passed and not renewed) to the Silver tier and mark it canceled.
+   * Expired trials lapse the same way — including silver trials, where only the
+   * status flips (the plan is already silver). Limits realign via `applyPlan`;
+   * existing branches/users over the new cap are kept (only new creation is
+   * blocked). Returns how many.
    */
   async runAutoDowngrade(): Promise<number> {
     const now = new Date();
     const expired = await Tenant.find({
-      plan: { $ne: 'silver' },
       subscriptionExpiresAt: { $lt: now },
+      $or: [{ plan: { $ne: 'silver' } }, { subscriptionStatus: 'trialing' }],
     });
 
     for (const tenant of expired) {
+      const wasTrial = tenant.subscriptionStatus === 'trialing';
       await applyPlan(String(tenant._id), 'silver', { subscriptionStatus: 'canceled' });
-      logger.warn(`Subscription lapsed — tenant ${tenant._id} downgraded to Silver`);
+      logger.warn(
+        wasTrial
+          ? `Trial lapsed — tenant ${tenant._id} marked canceled (silver)`
+          : `Subscription lapsed — tenant ${tenant._id} downgraded to Silver`,
+      );
 
       const owner = await withTenant(
         User.findOne({ role: 'owner', isActive: true }),
@@ -215,7 +245,9 @@ export const subscriptionService = {
       if (owner?.phone) {
         await smsGateway.send({
           to: owner.phone,
-          body: `MediPOS: your subscription has expired and your account was downgraded to Silver. Renew to restore features.`,
+          body: wasTrial
+            ? `MediPOS: your free trial has ended and access is paused. Subscribe from the dashboard to restore it.`
+            : `MediPOS: your subscription has expired and access is paused. Renew from the dashboard to restore it.`,
         });
       }
     }

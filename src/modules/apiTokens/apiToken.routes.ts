@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { apiTokenController } from './apiToken.controller';
 import { authenticate } from '../../middleware/authenticate';
+import { requireActiveSubscription } from '../../middleware/requireActiveSubscription';
 import { resolveTenant } from '../../middleware/resolveTenant';
 import { requireFeature } from '../../middleware/requireFeature';
 import { requireRole } from '../../middleware/requireRole';
@@ -13,7 +14,7 @@ import { requireRole } from '../../middleware/requireRole';
  */
 const router = Router();
 
-router.use(authenticate, resolveTenant, requireFeature('apiAccess'), requireRole('owner'));
+router.use(authenticate, requireActiveSubscription, resolveTenant, requireFeature('apiAccess'), requireRole('owner'));
 
 router.get('/', apiTokenController.list);
 router.post('/', apiTokenController.create);

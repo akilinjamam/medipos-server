@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { saleController } from './sale.controller';
 import { authenticate } from '../../middleware/authenticate';
+import { requireActiveSubscription } from '../../middleware/requireActiveSubscription';
 import { requireRole } from '../../middleware/requireRole';
 import { resolveTenant } from '../../middleware/resolveTenant';
 import { requireFeature } from '../../middleware/requireFeature';
@@ -14,7 +15,7 @@ import { requireFeature } from '../../middleware/requireFeature';
  */
 const router = Router();
 
-router.use(authenticate);
+router.use(authenticate, requireActiveSubscription);
 
 // Static return routes must precede the `/:id` param route.
 router.get('/returns', saleController.listReturns);

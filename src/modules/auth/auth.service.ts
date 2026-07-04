@@ -1,7 +1,16 @@
 import { randomUUID } from 'crypto';
 import bcrypt from 'bcryptjs';
 import { User, UserDoc } from '../users/user.model';
-import { tenantService } from '../tenants/tenant.service';
+import {
+  tenantService,
+  toCurrentTenant,
+  defaultBranchLimit,
+  CurrentTenant,
+} from '../tenants/tenant.service';
+import { Tenant } from '../tenants/tenant.model';
+import { generateTenantCode } from '../tenants/tenantCode';
+import { Branch } from '../branches/branch.model';
+import { trialEndsAt } from '../subscriptions/subscription.config';
 import { RefreshToken } from './refreshToken.model';
 import { ApiError } from '../../utils/ApiError';
 import {
@@ -11,8 +20,10 @@ import {
   tokenExpiry,
 } from '../../utils/jwt';
 import { withTenant } from '../../db/tenantScope.plugin';
+import { withTransaction } from '../../db/withTransaction';
+import { Plan } from '../../config/planFeatures';
 import { AuthPayload } from '../../types/express';
-import { RegisterInput, LoginInput, UpdateProfileInput } from './auth.validation';
+import { SignupInput, RegisterInput, LoginInput, UpdateProfileInput } from './auth.validation';
 
 const SALT_ROUNDS = 10;
 
@@ -20,6 +31,10 @@ export interface AuthResult {
   user: PublicUser;
   accessToken: string;
   refreshToken: string;
+}
+
+export interface SignupResult extends AuthResult {
+  tenant: CurrentTenant;
 }
 
 export interface PublicUser {
@@ -84,6 +99,81 @@ async function issueTokens(user: UserDoc, replaces?: string): Promise<Omit<AuthR
 }
 
 export const authService = {
+  /**
+   * Public self-signup (design gap the old two-call flow left open): creates
+   * the Tenant, its Main Branch and the owner User in ONE transaction — no
+   * orphan tenant if a later step fails, and the role is always 'owner' (never
+   * caller-supplied). Tokens are issued after commit, exactly like register.
+   */
+  async signup(input: SignupInput): Promise<SignupResult> {
+    // Hash outside the transaction — bcrypt is slow; keep the txn short.
+    const passwordHash = await bcrypt.hash(input.password, SALT_ROUNDS);
+    const plan: Plan = input.plan ?? 'silver';
+
+    // Retry on the (unlikely) generated-code collision — the whole transaction
+    // rolls back together, so regenerate and rerun it. A taken custom code is
+    // the caller's problem and surfaces as a conflict instead (mirrors
+    // tenantService.create).
+    for (let attempt = 0; ; attempt++) {
+      const code = input.code ?? generateTenantCode();
+      try {
+        const { tenant, user } = await withTransaction(async (session) => {
+          const [tenant] = await Tenant.create(
+            [
+              {
+                name: input.pharmacyName,
+                code,
+                plan,
+                branchLimit: defaultBranchLimit(plan),
+                userLimit: 3,
+                // Status defaults to 'trialing'; the expiry makes the trial
+                // real — the auto-downgrade cron lapses it if never paid.
+                subscriptionExpiresAt: trialEndsAt(),
+              },
+            ],
+            { session },
+          );
+          const [branch] = await Branch.create(
+            [{ tenantId: tenant._id, name: 'Main Branch', isMainBranch: true }],
+            { session },
+          );
+          const [user] = await User.create(
+            [
+              {
+                tenantId: tenant._id,
+                name: input.name,
+                phone: input.phone,
+                email: input.email,
+                passwordHash,
+                role: 'owner',
+                branchId: branch._id,
+              },
+            ],
+            { session },
+          );
+          return { tenant, user };
+        });
+
+        // After commit — a RefreshToken write failure must not undo the account.
+        return {
+          user: toPublicUser(user),
+          tenant: toCurrentTenant(tenant),
+          ...(await issueTokens(user)),
+        };
+      } catch (err) {
+        const e = err as { code?: number; keyPattern?: Record<string, unknown>; message?: string };
+        if (e.code !== 11000) throw err;
+        // The user's phone index can't realistically collide inside a
+        // brand-new tenant, but discriminate defensively rather than retry it.
+        if (e.keyPattern?.phone || e.message?.includes('phone')) {
+          throw ApiError.conflict('A user with this phone already exists for this tenant');
+        }
+        if (input.code) throw ApiError.conflict('Tenant code is already in use');
+        if (attempt >= 4) throw err;
+      }
+    }
+  },
+
   async register(input: RegisterInput): Promise<AuthResult> {
     // input.tenantId may be the human-friendly code or a raw ObjectId.
     const tenant = await tenantService.resolveByCodeOrId(input.tenantId);

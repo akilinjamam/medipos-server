@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TENANT_CODE_REGEX } from '../tenants/tenantCode';
 
 const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid id');
 
@@ -9,6 +10,28 @@ const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid id');
  * at 15 chars, so a 24-hex ObjectId is never ambiguous.
  */
 const tenantIdentifier = z.string().trim().min(3, 'Tenant code is required');
+
+/**
+ * Public self-signup (POST /auth/signup): creates the tenant, its Main Branch
+ * and the owner user atomically. Deliberately has no `tenantId`, `role` or
+ * `branchId` — the role is always 'owner' and the branch is the one created,
+ * so a public caller can't smuggle themselves into an existing tenant.
+ */
+export const signupSchema = z.object({
+  pharmacyName: z.string().min(1, 'Pharmacy name is required'),
+  // Optional vanity login code; auto-generated when omitted.
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(TENANT_CODE_REGEX, 'Code must be 3-15 letters, digits or dashes')
+    .optional(),
+  plan: z.enum(['silver', 'gold', 'platinum']).optional(),
+  name: z.string().min(1),
+  phone: z.string().min(3),
+  email: z.string().email().optional(),
+  password: z.string().min(6),
+});
 
 export const registerSchema = z.object({
   tenantId: tenantIdentifier,
@@ -47,6 +70,7 @@ export const changePasswordSchema = z.object({
   newPassword: z.string().min(6),
 });
 
+export type SignupInput = z.infer<typeof signupSchema>;
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
