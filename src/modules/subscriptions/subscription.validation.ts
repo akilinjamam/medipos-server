@@ -26,6 +26,14 @@ export const webhookSchema = z
   })
   .passthrough();
 
+/**
+ * Browser return from the SSLCommerz hosted page (`?result=` is set by us when
+ * building the success/fail/cancel URLs). Anything unexpected maps to `fail`.
+ */
+export const paymentReturnSchema = z.object({
+  result: z.enum(['success', 'fail', 'cancel']).catch('fail'),
+});
+
 export type ChangePlanInput = z.infer<typeof changePlanSchema>;
 export type InitiatePaymentInput = z.infer<typeof initiatePaymentSchema>;
 export type WebhookInput = z.infer<typeof webhookSchema>;

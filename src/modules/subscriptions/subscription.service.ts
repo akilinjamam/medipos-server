@@ -161,10 +161,24 @@ export const subscriptionService = {
    * nothing in the payload: it (1) checks the `verify_sign` hash, (2) re-validates
    * the transaction with SSLCommerz via `val_id`, and (3) confirms the paid
    * amount matches the plan's price before activating. Anything off → `past_due`.
+   *
+   * Called from BOTH the server-to-server IPN and the browser's success return
+   * (`payment-return`) — the gateway POSTs the same signed payload to each, and
+   * locally only the browser one can reach the API. Idempotent per `tran_id` so
+   * whichever arrives second is a no-op (also covers gateway IPN retries).
    */
   async handleWebhook(payload: WebhookInput): Promise<void> {
     const body = payload as unknown as Record<string, string>;
     const tenantId = payload.value_a;
+
+    const alreadyProcessed = await withTenant(
+      Payment.findOne({ tranId: payload.tran_id, status: 'valid' }),
+      tenantId,
+    );
+    if (alreadyProcessed) {
+      logger.info(`Payment ${payload.tran_id} already processed — skipping`);
+      return;
+    }
 
     const markPastDue = async (why: string) => {
       await Tenant.updateOne({ _id: tenantId }, { subscriptionStatus: 'past_due' });

@@ -1,9 +1,12 @@
 import { Request, Response } from 'express';
+import { env } from '../../config/env';
+import { logger } from '../../utils/logger';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { subscriptionService } from './subscription.service';
 import {
   changePlanSchema,
   initiatePaymentSchema,
+  paymentReturnSchema,
   webhookSchema,
 } from './subscription.validation';
 
@@ -23,6 +26,33 @@ export const subscriptionController = {
     const input = initiatePaymentSchema.parse(req.body);
     const result = await subscriptionService.initiatePayment(req.tenantId!, input);
     res.status(201).json({ data: result });
+  }),
+
+  // Public endpoint — SSLCommerz POSTs the payer's browser back to the
+  // success/fail/cancel URLs after the hosted checkout, with the same signed
+  // payload as the IPN. On success we feed it through the same validated
+  // webhook pipeline (idempotent per tran_id) — locally the server-to-server
+  // IPN can't reach the API, and in production this beats the IPN to it so
+  // the dashboard shows the new plan immediately on return. A processing
+  // failure must never strand the payer's browser, so we log and redirect
+  // regardless; the IPN retry remains the safety net.
+  // 303 so the gateway's form POST becomes a plain GET on the dashboard.
+  paymentReturn: asyncHandler(async (req: Request, res: Response) => {
+    const { result } = paymentReturnSchema.parse(req.query);
+
+    if (result === 'success') {
+      const payload = webhookSchema.safeParse(req.body);
+      if (payload.success && payload.data.val_id) {
+        try {
+          await subscriptionService.handleWebhook(payload.data);
+        } catch (err) {
+          logger.error(`payment-return processing failed: ${(err as Error).message}`);
+        }
+      }
+    }
+
+    const dashboard = env.DASHBOARD_BASE_URL.replace(/\/$/, '');
+    res.redirect(303, `${dashboard}/subscription?payment=${result}`);
   }),
 
   // Public endpoint — no auth/tenant middleware (design doc §6).

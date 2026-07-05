@@ -24,6 +24,10 @@ const envSchema = z.object({
   // Public base URL of this API — used to build SSLCommerz callback/IPN URLs.
   APP_BASE_URL: z.string().default('http://localhost:5000'),
 
+  // Public base URL of the tenant dashboard — the payment-return redirect
+  // sends the payer's browser back to `${DASHBOARD_BASE_URL}/subscription`.
+  DASHBOARD_BASE_URL: z.string().default('http://localhost:5174'),
+
   // Redis (optional). When set, backs the API rate limiter, the read-through
   // cache, and the BullMQ job queue.
   REDIS_URL: z.string().optional(),
