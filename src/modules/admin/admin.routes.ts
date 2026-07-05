@@ -18,5 +18,11 @@ router.get('/stats', adminController.stats);
 router.get('/tenants', adminController.listTenants);
 router.get('/tenants/:id', adminController.getTenant);
 router.patch('/tenants/:id/subscription', adminController.updateSubscription);
+router.post('/tenants/:id/payments', adminController.recordPayment);
+
+// Manual-billing upgrade requests (verify TrxID → approve/reject).
+router.get('/upgrade-requests', adminController.listUpgradeRequests);
+router.post('/upgrade-requests/:id/approve', adminController.approveUpgradeRequest);
+router.post('/upgrade-requests/:id/reject', adminController.rejectUpgradeRequest);
 
 export default router;

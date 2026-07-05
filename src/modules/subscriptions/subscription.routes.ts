@@ -31,4 +31,14 @@ router.post(
 );
 router.post('/change-plan', authenticate, requireRole('owner'), subscriptionController.changePlan);
 
+// Manual billing (gateway disabled): where to send money + TrxID submission.
+router.get('/payment-info', authenticate, subscriptionController.paymentInfo);
+router.get('/upgrade-request', authenticate, subscriptionController.myUpgradeRequest);
+router.post(
+  '/upgrade-request',
+  authenticate,
+  requireRole('owner'),
+  subscriptionController.requestUpgrade,
+);
+
 export default router;

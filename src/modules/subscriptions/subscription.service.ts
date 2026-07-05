@@ -3,10 +3,16 @@ import { Payment, PaymentDoc } from './payment.model';
 import { User } from '../users/user.model';
 import { PLAN_FEATURES, Plan, PlanFeatures } from '../../config/planFeatures';
 import { withTenant } from '../../db/tenantScope.plugin';
-import { env } from '../../config/env';
+import { env, isProd } from '../../config/env';
 import { ApiError } from '../../utils/ApiError';
 import { logger } from '../../utils/logger';
-import { ChangePlanInput, InitiatePaymentInput, WebhookInput } from './subscription.validation';
+import {
+  ChangePlanInput,
+  CreateUpgradeRequestInput,
+  InitiatePaymentInput,
+  WebhookInput,
+} from './subscription.validation';
+import { UpgradeRequest, UpgradeRequestDoc } from './upgradeRequest.model';
 import { PLAN_PRICES, USER_LIMIT } from './subscription.config';
 import { sslcommerzGateway } from './sslcommerz.gateway';
 import { smsGateway } from '../notifications/sms.gateway';
@@ -93,15 +99,21 @@ export const subscriptionService = {
   },
 
   /**
-   * Direct plan change — dev/manual path only. When the payment gateway is
-   * configured this is rejected: otherwise a lapsed (blocked) owner could
-   * reactivate themselves for free, bypassing enforcement entirely. Without a
-   * gateway (local dev / manual billing) it applies the plan AND resets the
-   * subscription to active for one cycle, so it actually unblocks.
+   * Direct plan change — a LOCAL DEV convenience only. Rejected when the
+   * payment gateway is configured (otherwise a lapsed owner could reactivate
+   * for free) AND in production regardless of gateway — a production deploy
+   * without gateway credentials means manual billing, where upgrades go
+   * through the owner console, never self-serve. In dev it applies the plan
+   * and resets the subscription to active for one cycle, so it unblocks.
    */
   async changePlan(tenantId: string, input: ChangePlanInput): Promise<SubscriptionView> {
     if (sslcommerzGateway.isConfigured()) {
       throw ApiError.forbidden('Plan changes require payment — use the checkout flow');
+    }
+    if (isProd) {
+      throw ApiError.forbidden(
+        `Plan changes are handled manually — contact ${env.SUPPORT_CONTACT ?? 'support'} to upgrade`,
+      );
     }
     const tenant = await applyPlan(tenantId, input.plan, {
       subscriptionStatus: 'active',
@@ -109,6 +121,64 @@ export const subscriptionService = {
     });
     if (!tenant) throw ApiError.notFound('Tenant not found');
     return toView(tenant);
+  },
+
+  /**
+   * What the tenant dashboard needs to render the right upgrade path: whether
+   * billing is manual (no gateway) and, if so, where to send the money.
+   */
+  getPaymentInfo(): {
+    manual: boolean;
+    bkashNumber?: string;
+    nagadNumber?: string;
+    supportContact?: string;
+    prices: Record<Plan, number>;
+  } {
+    return {
+      manual: !sslcommerzGateway.isConfigured(),
+      bkashNumber: env.PAYMENT_BKASH_NUMBER || undefined,
+      nagadNumber: env.PAYMENT_NAGAD_NUMBER || undefined,
+      supportContact: env.SUPPORT_CONTACT || undefined,
+      prices: PLAN_PRICES,
+    };
+  },
+
+  /**
+   * Manual billing: tenant owner has sent money to the platform owner's
+   * personal number and submits the TrxID. Never changes the plan — the
+   * platform owner verifies and approves from the owner console. One pending
+   * request per tenant; the amount is pinned server-side to the list price.
+   */
+  async requestUpgrade(
+    tenantId: string,
+    userId: string,
+    input: CreateUpgradeRequestInput,
+  ): Promise<UpgradeRequestDoc> {
+    if (sslcommerzGateway.isConfigured()) {
+      throw ApiError.forbidden('Online payment is available — use the checkout flow');
+    }
+    const pending = await withTenant(UpgradeRequest.findOne({ status: 'pending' }), tenantId);
+    if (pending) {
+      throw ApiError.conflict('You already have a pending upgrade request awaiting verification');
+    }
+    const request = await UpgradeRequest.create({
+      tenantId,
+      plan: input.plan,
+      amount: PLAN_PRICES[input.plan],
+      method: input.method,
+      trxId: input.trxId,
+      status: 'pending',
+      requestedBy: userId,
+    });
+    logger.info(
+      `Upgrade request ${request._id} (${input.plan}, ${input.method} ${input.trxId}) from tenant ${tenantId}`,
+    );
+    return request;
+  },
+
+  /** Latest manual upgrade request (any status) — drives the dashboard status view. */
+  async getMyUpgradeRequest(tenantId: string): Promise<UpgradeRequestDoc | null> {
+    return withTenant(UpgradeRequest.findOne().sort({ createdAt: -1 }), tenantId);
   },
 
   /**
@@ -121,7 +191,10 @@ export const subscriptionService = {
     input: InitiatePaymentInput,
   ): Promise<{ gatewayUrl: string; tranId: string; amount: number }> {
     if (!sslcommerzGateway.isConfigured()) {
-      throw new ApiError(503, 'Payment gateway is not configured');
+      throw new ApiError(
+        503,
+        `Payment gateway is not configured — contact ${env.SUPPORT_CONTACT ?? 'support'} to upgrade`,
+      );
     }
 
     const tenant = await Tenant.findById(tenantId);
@@ -132,10 +205,7 @@ export const subscriptionService = {
     const tranId = `MP-${tenantId}-${Date.now()}`;
 
     // Bill contact = the tenant owner (first one found).
-    const owner = await withTenant(
-      User.findOne({ role: 'owner', isActive: true }),
-      tenantId,
-    );
+    const owner = await withTenant(User.findOne({ role: 'owner', isActive: true }), tenantId);
 
     const apiBase = env.APP_BASE_URL.replace(/\/$/, '');
     const session = await sslcommerzGateway.initSession({
@@ -190,7 +260,9 @@ export const subscriptionService = {
         status: 'rejected',
         reason: why,
       });
-      logger.warn(`Subscription payment rejected for tenant ${tenantId} (${payload.tran_id}): ${why}`);
+      logger.warn(
+        `Subscription payment rejected for tenant ${tenantId} (${payload.tran_id}): ${why}`,
+      );
     };
 
     // (1) Signature — proves the IPN came from SSLCommerz (carries our passwd).
@@ -225,7 +297,9 @@ export const subscriptionService = {
       amount: result.amount,
       status: 'valid',
     });
-    logger.info(`Subscription ${plan} active for tenant ${tenantId} until ${expiresAt.toISOString()}`);
+    logger.info(
+      `Subscription ${plan} active for tenant ${tenantId} until ${expiresAt.toISOString()}`,
+    );
   },
 
   /**

@@ -27,6 +27,17 @@ export const webhookSchema = z
   .passthrough();
 
 /**
+ * Manual-billing upgrade request (gateway disabled): tenant sends money to the
+ * platform owner's personal number and submits the TrxID for verification.
+ * The amount is NOT client-supplied — the server pins the plan's list price.
+ */
+export const createUpgradeRequestSchema = z.object({
+  plan: z.enum(['silver', 'gold', 'platinum']),
+  method: z.enum(['bkash', 'nagad']),
+  trxId: z.string().trim().min(4).max(50),
+});
+
+/**
  * Browser return from the SSLCommerz hosted page (`?result=` is set by us when
  * building the success/fail/cancel URLs). Anything unexpected maps to `fail`.
  */
@@ -36,4 +47,5 @@ export const paymentReturnSchema = z.object({
 
 export type ChangePlanInput = z.infer<typeof changePlanSchema>;
 export type InitiatePaymentInput = z.infer<typeof initiatePaymentSchema>;
+export type CreateUpgradeRequestInput = z.infer<typeof createUpgradeRequestSchema>;
 export type WebhookInput = z.infer<typeof webhookSchema>;

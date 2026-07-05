@@ -18,8 +18,12 @@ export interface PaymentDoc extends Document {
   /** Amount in BDT as validated/reported by the gateway. */
   amount?: number;
   status: 'valid' | 'rejected';
+  /** Gateway IPN vs. a manual payment recorded from the owner console. */
+  source: 'gateway' | 'manual';
   /** Why a rejected payment was rejected (signature mismatch, amount, …). */
   reason?: string;
+  /** Free-text note on manual payments (payer, method, …). */
+  note?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -31,7 +35,9 @@ const paymentSchema = new Schema<PaymentDoc>(
     plan: { type: String, enum: ['silver', 'gold', 'platinum'] },
     amount: { type: Number },
     status: { type: String, enum: ['valid', 'rejected'], required: true },
+    source: { type: String, enum: ['gateway', 'manual'], default: 'gateway' },
     reason: { type: String, trim: true },
+    note: { type: String, trim: true },
   },
   { timestamps: true },
 );

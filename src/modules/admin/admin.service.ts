@@ -3,7 +3,8 @@ import { Types } from 'mongoose';
 import { Tenant, TenantDoc } from '../tenants/tenant.model';
 import { User } from '../users/user.model';
 import { Branch } from '../branches/branch.model';
-import { Payment } from '../subscriptions/payment.model';
+import { Payment, PaymentDoc } from '../subscriptions/payment.model';
+import { UpgradeRequest, UpgradeRequestDoc } from '../subscriptions/upgradeRequest.model';
 import { applyPlan } from '../subscriptions/subscription.service';
 import { PLAN_PRICES } from '../subscriptions/subscription.config';
 import { Plan } from '../../config/planFeatures';
@@ -14,6 +15,9 @@ import { buildSort } from '../../utils/validators';
 import {
   AdminLoginInput,
   ListTenantsQuery,
+  ListUpgradeRequestsQuery,
+  RecordPaymentInput,
+  RejectUpgradeRequestInput,
   UpdateSubscriptionInput,
 } from './admin.validation';
 import { isAdminConfigured, signAdminToken } from './superAdmin.middleware';
@@ -170,6 +174,126 @@ export const adminService = {
     const tenant = await applyPlan(id, input.plan ?? current.plan, patch);
     if (!tenant) throw ApiError.notFound('Tenant not found');
     return tenant;
+  },
+
+  /**
+   * Cross-tenant list of manual upgrade requests (owner console), tenant
+   * name/code merged in for display. Not tenant-scoped by design — like the
+   * other admin rollups.
+   */
+  async listUpgradeRequests(query: ListUpgradeRequestsQuery): Promise<{
+    data: (ReturnType<UpgradeRequestDoc['toJSON']> & {
+      tenantName?: string;
+      tenantCode?: string;
+    })[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
+    const filter: Record<string, unknown> = {};
+    if (query.status) filter.status = query.status;
+
+    const [requests, total] = await Promise.all([
+      UpgradeRequest.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((query.page - 1) * query.limit)
+        .limit(query.limit),
+      UpgradeRequest.countDocuments(filter),
+    ]);
+
+    const ids = [...new Set(requests.map((r) => String(r.tenantId)))];
+    const tenants = await Tenant.find({ _id: { $in: ids } }).select('name code');
+    const byId = new Map(tenants.map((t) => [String(t._id), t]));
+
+    const data = requests.map((r) => ({
+      ...r.toJSON(),
+      tenantName: byId.get(String(r.tenantId))?.name,
+      tenantCode: byId.get(String(r.tenantId))?.code,
+    }));
+
+    return { data, total, page: query.page, limit: query.limit };
+  },
+
+  /**
+   * Approve a verified upgrade request: records the manual Payment (TrxID as
+   * the transaction reference) and activates the plan in one step, then marks
+   * the request approved. The platform owner must have checked the money
+   * actually arrived before clicking this.
+   */
+  async approveUpgradeRequest(
+    id: string,
+  ): Promise<{ request: UpgradeRequestDoc; tenant: TenantDoc }> {
+    const request = await UpgradeRequest.findById(id);
+    if (!request) throw ApiError.notFound('Upgrade request not found');
+    if (request.status !== 'pending') {
+      throw ApiError.conflict(`Request is already ${request.status}`);
+    }
+
+    const { tenant } = await adminService.recordManualPayment(String(request.tenantId), {
+      plan: request.plan,
+      amount: request.amount,
+      reference: request.trxId,
+      note: `Approved upgrade request (${request.method})`,
+    });
+
+    request.status = 'approved';
+    await request.save();
+    return { request, tenant };
+  },
+
+  async rejectUpgradeRequest(
+    id: string,
+    input: RejectUpgradeRequestInput,
+  ): Promise<UpgradeRequestDoc> {
+    const request = await UpgradeRequest.findById(id);
+    if (!request) throw ApiError.notFound('Upgrade request not found');
+    if (request.status !== 'pending') {
+      throw ApiError.conflict(`Request is already ${request.status}`);
+    }
+    request.status = 'rejected';
+    if (input.reason) request.note = input.reason;
+    await request.save();
+    return request;
+  },
+
+  /**
+   * Manual billing: record a payment received outside the gateway (bKash/
+   * Nagad/bank) AND activate the plan for one cycle in a single step, so the
+   * Payment audit trail — and therefore revenue stats / totalPaid — stays
+   * truthful. Renewing early extends from the current expiry, not from today.
+   */
+  async recordManualPayment(
+    id: string,
+    input: RecordPaymentInput,
+  ): Promise<{ tenant: TenantDoc; payment: PaymentDoc }> {
+    const current = await Tenant.findById(id);
+    if (!current) throw ApiError.notFound('Tenant not found');
+
+    const amount = input.amount ?? PLAN_PRICES[input.plan];
+    const payment = await Payment.create({
+      tenantId: id,
+      tranId: input.reference ?? `MANUAL-${id}-${Date.now()}`,
+      plan: input.plan,
+      amount,
+      status: 'valid',
+      source: 'manual',
+      note: input.note,
+    });
+
+    const now = new Date();
+    const base =
+      current.subscriptionExpiresAt && current.subscriptionExpiresAt > now
+        ? new Date(current.subscriptionExpiresAt)
+        : now;
+    const expiresAt = new Date(base);
+    expiresAt.setMonth(expiresAt.getMonth() + 1);
+
+    const tenant = await applyPlan(id, input.plan, {
+      subscriptionStatus: 'active',
+      subscriptionExpiresAt: expiresAt,
+    });
+    if (!tenant) throw ApiError.notFound('Tenant not found');
+    return { tenant, payment };
   },
 
   async platformStats() {

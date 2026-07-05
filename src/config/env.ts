@@ -28,6 +28,15 @@ const envSchema = z.object({
   // sends the payer's browser back to `${DASHBOARD_BASE_URL}/subscription`.
   DASHBOARD_BASE_URL: z.string().default('http://localhost:5174'),
 
+  // How tenants reach the platform owner for manual billing (phone/bKash/
+  // WhatsApp). Shown in upgrade error messages while no gateway is configured.
+  SUPPORT_CONTACT: z.string().optional(),
+
+  // Personal receiving numbers shown on the manual-upgrade form while the
+  // payment gateway is disabled. At least one should be set in manual mode.
+  PAYMENT_BKASH_NUMBER: z.string().optional(),
+  PAYMENT_NAGAD_NUMBER: z.string().optional(),
+
   // Redis (optional). When set, backs the API rate limiter, the read-through
   // cache, and the BullMQ job queue.
   REDIS_URL: z.string().optional(),

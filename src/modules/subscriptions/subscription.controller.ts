@@ -5,6 +5,7 @@ import { asyncHandler } from '../../utils/asyncHandler';
 import { subscriptionService } from './subscription.service';
 import {
   changePlanSchema,
+  createUpgradeRequestSchema,
   initiatePaymentSchema,
   paymentReturnSchema,
   webhookSchema,
@@ -26,6 +27,25 @@ export const subscriptionController = {
     const input = initiatePaymentSchema.parse(req.body);
     const result = await subscriptionService.initiatePayment(req.tenantId!, input);
     res.status(201).json({ data: result });
+  }),
+
+  paymentInfo: asyncHandler(async (_req: Request, res: Response) => {
+    res.json({ data: subscriptionService.getPaymentInfo() });
+  }),
+
+  requestUpgrade: asyncHandler(async (req: Request, res: Response) => {
+    const input = createUpgradeRequestSchema.parse(req.body);
+    const request = await subscriptionService.requestUpgrade(
+      req.tenantId!,
+      req.auth!.userId,
+      input,
+    );
+    res.status(201).json({ data: request });
+  }),
+
+  myUpgradeRequest: asyncHandler(async (req: Request, res: Response) => {
+    const request = await subscriptionService.getMyUpgradeRequest(req.tenantId!);
+    res.json({ data: request });
   }),
 
   // Public endpoint — SSLCommerz POSTs the payer's browser back to the
