@@ -10,6 +10,7 @@ import { getRedis } from './config/redis';
 import { logger } from './utils/logger';
 import api from './routes';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
+import { maintenanceGuard } from './middleware/maintenanceGuard';
 
 export function createApp(): Application {
   const app = express();
@@ -57,7 +58,9 @@ export function createApp(): Application {
     res.json({ status: 'ok', message: 'welcome to Mediplus Server...!' });
   });
 
-  app.use('/api/v1', api);
+  // Maintenance switch (owner console): 503s tenant-facing routes while on;
+  // /admin, /platform/status and the payment callbacks stay reachable.
+  app.use('/api/v1', maintenanceGuard, api);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

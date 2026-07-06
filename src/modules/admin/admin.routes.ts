@@ -25,4 +25,8 @@ router.get('/upgrade-requests', adminController.listUpgradeRequests);
 router.post('/upgrade-requests/:id/approve', adminController.approveUpgradeRequest);
 router.post('/upgrade-requests/:id/reject', adminController.rejectUpgradeRequest);
 
+// Platform maintenance switch (this /admin API stays reachable while it's on).
+router.get('/settings/maintenance', adminController.getMaintenance);
+router.patch('/settings/maintenance', adminController.setMaintenance);
+
 export default router;

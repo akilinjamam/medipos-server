@@ -10,6 +10,7 @@ import { withTransaction } from '../../db/withTransaction';
 import { ApiError } from '../../utils/ApiError';
 import { buildSort } from '../../utils/validators';
 import { generateInvoicePdf, generateTablePdf } from '../../utils/pdf';
+import { PLAN_FEATURES } from '../../config/planFeatures';
 import { GeneratedPdf } from '../../utils/pdfDelivery';
 import {
   CreateSaleInput,
@@ -197,7 +198,7 @@ export const saleService = {
    */
   async generateInvoice(tenantId: string, id: string): Promise<GeneratedPdf> {
     const sale = await this.getById(tenantId, id);
-    const tenant = await Tenant.findById(tenantId).select('name branding').lean();
+    const tenant = await Tenant.findById(tenantId).select('name branding plan').lean();
 
     const products = await withTenant(
       Product.find({ _id: { $in: sale.items.map((i) => i.productId) } }).select('name'),
@@ -231,6 +232,8 @@ export const saleService = {
       paidAmount: sale.paidAmount,
       dueAmount: sale.dueAmount,
       paymentMethod: sale.paymentMethod,
+      // Customer-facing document: Platinum white-label tenants get no maker byline.
+      whiteLabeled: tenant ? PLAN_FEATURES[tenant.plan].whiteLabeling : false,
     });
 
     return {

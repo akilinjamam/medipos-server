@@ -47,9 +47,16 @@ export const rejectUpgradeRequestSchema = z.object({
   reason: z.string().trim().min(1).max(500).optional(),
 });
 
+/** Platform maintenance switch — blocks all tenant-facing routes while on. */
+export const maintenanceSchema = z.object({
+  enabled: z.boolean(),
+  message: z.string().trim().max(300).optional(),
+});
+
 export type AdminLoginInput = z.infer<typeof adminLoginSchema>;
 export type ListTenantsQuery = z.infer<typeof listTenantsQuerySchema>;
 export type UpdateSubscriptionInput = z.infer<typeof updateSubscriptionSchema>;
 export type RecordPaymentInput = z.infer<typeof recordPaymentSchema>;
 export type ListUpgradeRequestsQuery = z.infer<typeof listUpgradeRequestsQuerySchema>;
 export type RejectUpgradeRequestInput = z.infer<typeof rejectUpgradeRequestSchema>;
+export type MaintenanceInput = z.infer<typeof maintenanceSchema>;

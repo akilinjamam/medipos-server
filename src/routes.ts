@@ -16,6 +16,7 @@ import notificationRoutes from './modules/notifications/notification.routes';
 import apiTokenRoutes from './modules/apiTokens/apiToken.routes';
 import transferRoutes from './modules/transfers/transfer.routes';
 import adminRoutes from './modules/admin/admin.routes';
+import platformRoutes from './modules/platform/platform.routes';
 
 /**
  * Central API router. Mount each feature module here as it is built out
@@ -93,6 +94,10 @@ const routes: TRoutes[] = [
   {
     route: '/admin',
     modules: adminRoutes,
+  },
+  {
+    route: '/platform',
+    modules: platformRoutes,
   },
 ];
 

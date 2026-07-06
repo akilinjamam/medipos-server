@@ -5,10 +5,12 @@ import {
   adminLoginSchema,
   listTenantsQuerySchema,
   listUpgradeRequestsQuerySchema,
+  maintenanceSchema,
   recordPaymentSchema,
   rejectUpgradeRequestSchema,
   updateSubscriptionSchema,
 } from './admin.validation';
+import { getMaintenance, setMaintenance } from './platformSettings';
 
 export const adminController = {
   login: asyncHandler(async (req: Request, res: Response) => {
@@ -60,5 +62,14 @@ export const adminController = {
   stats: asyncHandler(async (_req: Request, res: Response) => {
     const result = await adminService.platformStats();
     res.json({ data: result });
+  }),
+
+  getMaintenance: asyncHandler(async (_req: Request, res: Response) => {
+    res.json({ data: await getMaintenance() });
+  }),
+
+  setMaintenance: asyncHandler(async (req: Request, res: Response) => {
+    const input = maintenanceSchema.parse(req.body);
+    res.json({ data: await setMaintenance(input) });
   }),
 };

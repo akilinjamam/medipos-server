@@ -1,5 +1,11 @@
 import PDFDocument from 'pdfkit';
 import { TenantBranding } from '../modules/tenants/tenant.model';
+import { pdfByline } from '../config/company';
+
+/** Small centered maker byline at the very bottom of the current page. */
+function drawByline(doc: PDFKit.PDFDocument): void {
+  doc.fontSize(8).fillColor('#aaa').text(pdfByline(), 50, 790, { align: 'center', width: 495 });
+}
 
 export interface InvoiceLine {
   name: string;
@@ -20,6 +26,8 @@ export interface InvoiceData {
   paidAmount: number;
   dueAmount: number;
   paymentMethod: string;
+  /** Platinum white-labeling: suppresses the maker byline on this customer document. */
+  whiteLabeled?: boolean;
 }
 
 const money = (n: number): string => n.toFixed(2);
@@ -108,6 +116,8 @@ export function generateInvoicePdf(data: InvoiceData): Promise<Buffer> {
         .fillColor('#888')
         .text(data.branding.invoiceFooter, 50, 760, { align: 'center', width: 495 });
     }
+    // Maker byline — customer-facing, so white-label tenants get a clean document.
+    if (!data.whiteLabeled) drawByline(doc);
 
     doc.end();
   });
@@ -194,6 +204,9 @@ export function generateReportPdf(data: ReportPdfData): Promise<Buffer> {
     doc.text(String(data.totals.transactions), cols.txn, y);
     doc.font('Helvetica');
 
+    // Staff-facing document — the byline always applies.
+    drawByline(doc);
+
     doc.end();
   });
 }
@@ -273,6 +286,9 @@ export function generateTablePdf(data: TablePdfData): Promise<Buffer> {
     if (data.rows.length === 0) {
       doc.fillColor('#888').fontSize(10).text('No records match the current filters.', 50, y + 4);
     }
+
+    // Staff-facing document — the byline always applies.
+    drawByline(doc);
 
     doc.end();
   });
