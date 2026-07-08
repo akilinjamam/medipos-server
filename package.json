@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "lint": "eslint \"src/**/*.ts\"",
     "lint:fix": "eslint \"src/**/*.ts\" --fix",
-    "format": "prettier --write \"src/**/*.{ts,json}\""
+    "format": "prettier --write \"src/**/*.{ts,json}\"",
+    "backfill:invoice-numbers": "tsx src/scripts/backfillInvoiceNumbers.ts"
   },
   "keywords": [
     "pharmacy",

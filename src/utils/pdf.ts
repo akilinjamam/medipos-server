@@ -32,93 +32,112 @@ export interface InvoiceData {
 
 const money = (n: number): string => n.toFixed(2);
 
+const MM = 72 / 25.4;
+/** 80 mm thermal-roll geometry (PDF points). */
+const ROLL_WIDTH = 80 * MM;
+const ROLL_PAD = 3 * MM;
+const ROLL_TEXT_WIDTH = ROLL_WIDTH - ROLL_PAD * 2;
+
+/** Dashed separator across the roll, receipt-style. */
+function receiptRule(doc: PDFKit.PDFDocument): void {
+  const y = doc.y + 3;
+  doc
+    .moveTo(ROLL_PAD, y)
+    .lineTo(ROLL_PAD + ROLL_TEXT_WIDTH, y)
+    .dash(2, { space: 2 })
+    .stroke()
+    .undash();
+  doc.y = y + 6;
+}
+
+/** One label/amount receipt line: left text, right-aligned amount. */
+function receiptRow(doc: PDFKit.PDFDocument, left: string, right: string): void {
+  const y = doc.y;
+  doc.text(left, ROLL_PAD, y, { width: ROLL_TEXT_WIDTH - 55 });
+  const leftBottom = doc.y;
+  doc.text(right, ROLL_PAD, y, { width: ROLL_TEXT_WIDTH, align: 'right' });
+  doc.y = Math.max(leftBottom, doc.y);
+}
+
+function renderInvoice(doc: PDFKit.PDFDocument, data: InvoiceData): void {
+  const center = { width: ROLL_TEXT_WIDTH, align: 'center' as const };
+  const full = { width: ROLL_TEXT_WIDTH };
+  const title = data.branding?.businessName || data.tenantName;
+
+  // Thermal printers are monochrome — everything renders pure black.
+  doc.fillColor('#000').strokeColor('#000');
+
+  doc.font('Courier-Bold').fontSize(12).text(title, ROLL_PAD, doc.y, center);
+  doc.font('Courier').fontSize(7);
+  if (data.branding?.addressLine) doc.text(data.branding.addressLine, ROLL_PAD, doc.y, center);
+  if (data.branding?.phone) doc.text(`Tel: ${data.branding.phone}`, ROLL_PAD, doc.y, center);
+
+  receiptRule(doc);
+
+  doc.fontSize(7);
+  doc.text(`No:   ${data.invoiceNo}`, ROLL_PAD, doc.y, full);
+  doc.text(`Date: ${data.date.toISOString().slice(0, 16).replace('T', ' ')}`, ROLL_PAD, doc.y, full);
+  if (data.customerName) doc.text(`Customer: ${data.customerName}`, ROLL_PAD, doc.y, full);
+
+  receiptRule(doc);
+
+  for (const line of data.lines) {
+    const lineTotal = line.qty * line.unitPrice - line.discount;
+    doc.font('Courier-Bold').fontSize(8).text(line.name, ROLL_PAD, doc.y, full);
+    doc.font('Courier').fontSize(7).text(`batch ${line.batchNo}`, ROLL_PAD, doc.y, full);
+    doc.fontSize(8);
+    receiptRow(doc, `${line.qty} x ${money(line.unitPrice)}`, money(lineTotal));
+    if (line.discount > 0) {
+      doc.fontSize(7);
+      receiptRow(doc, 'discount', `-${money(line.discount)}`);
+    }
+    doc.y += 3;
+  }
+
+  receiptRule(doc);
+
+  doc.font('Courier-Bold').fontSize(10);
+  receiptRow(doc, 'TOTAL', money(data.totalAmount));
+  doc.font('Courier').fontSize(8);
+  receiptRow(doc, `Paid (${data.paymentMethod})`, money(data.paidAmount));
+  if (data.dueAmount > 0) receiptRow(doc, 'Due', money(data.dueAmount));
+
+  receiptRule(doc);
+
+  doc.fontSize(7).text(data.branding?.invoiceFooter || 'Thank you!', ROLL_PAD, doc.y, center);
+  // Maker byline — customer-facing, so white-label tenants get a clean document.
+  if (!data.whiteLabeled) {
+    doc.y += 2;
+    doc.fontSize(6).text(pdfByline(), ROLL_PAD, doc.y, center);
+  }
+}
+
 /**
- * Render a sale invoice as a PDF buffer (design doc §4). White-label branding
- * (business name, address, accent colour, footer) is applied when present —
- * otherwise the tenant name and neutral styling are used.
+ * Render a sale invoice as a PDF buffer (design doc §4), styled like an 80 mm
+ * thermal-roll receipt: monochrome, monospace, dashed rules. White-label
+ * branding (business name, address, footer) is applied when present; the
+ * accent colour is deliberately ignored — receipts print black-only.
+ *
+ * Roll printers take a fixed width and arbitrary length, so the content is
+ * measured on an oversized probe page first and the real page is cut to fit
+ * (no blank paper feeds out after the footer).
  */
 export function generateInvoicePdf(data: InvoiceData): Promise<Buffer> {
+  const probe = new PDFDocument({ size: [ROLL_WIDTH, 10_000], margin: 0 });
+  probe.y = ROLL_PAD;
+  renderInvoice(probe, data);
+  const height = Math.max(probe.y + ROLL_PAD, 50 * MM);
+  probe.end();
+
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 50 });
+    const doc = new PDFDocument({ size: [ROLL_WIDTH, height], margin: 0 });
     const chunks: Buffer[] = [];
     doc.on('data', (c: Buffer) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    const accent = data.branding?.primaryColor ?? '#0d9488';
-    const title = data.branding?.businessName || data.tenantName;
-
-    // Header
-    doc.fillColor(accent).fontSize(20).text(title, { align: 'left' });
-    doc.fillColor('#444').fontSize(10);
-    if (data.branding?.addressLine) doc.text(data.branding.addressLine);
-    if (data.branding?.phone) doc.text(`Tel: ${data.branding.phone}`);
-    doc.moveDown();
-
-    doc.fillColor('#000').fontSize(14).text('INVOICE', { align: 'right' });
-    doc
-      .fontSize(10)
-      .fillColor('#444')
-      .text(`No: ${data.invoiceNo}`, { align: 'right' })
-      .text(`Date: ${data.date.toISOString().slice(0, 10)}`, { align: 'right' });
-    if (data.customerName) doc.text(`Customer: ${data.customerName}`, { align: 'right' });
-    doc.moveDown();
-
-    // Table header
-    const top = doc.y + 10;
-    const cols = { item: 50, batch: 250, qty: 330, price: 380, disc: 450, total: 500 };
-    doc.fillColor(accent).fontSize(10);
-    doc.text('Item', cols.item, top);
-    doc.text('Batch', cols.batch, top);
-    doc.text('Qty', cols.qty, top);
-    doc.text('Price', cols.price, top);
-    doc.text('Disc', cols.disc, top);
-    doc.text('Total', cols.total, top);
-    doc
-      .moveTo(50, top + 14)
-      .lineTo(545, top + 14)
-      .strokeColor(accent)
-      .stroke();
-
-    // Rows
-    doc.fillColor('#000');
-    let y = top + 22;
-    for (const line of data.lines) {
-      const lineTotal = line.qty * line.unitPrice - line.discount;
-      doc.text(line.name, cols.item, y, { width: 190 });
-      doc.text(line.batchNo, cols.batch, y, { width: 70 });
-      doc.text(String(line.qty), cols.qty, y);
-      doc.text(money(line.unitPrice), cols.price, y);
-      doc.text(money(line.discount), cols.disc, y);
-      doc.text(money(lineTotal), cols.total, y);
-      y = doc.y + 6;
-    }
-
-    doc.moveTo(50, y).lineTo(545, y).strokeColor('#ccc').stroke();
-    y += 10;
-
-    // Totals
-    const totalsLabel = (label: string, value: string, bold = false) => {
-      doc.font(bold ? 'Helvetica-Bold' : 'Helvetica');
-      doc.text(label, cols.disc - 60, y, { width: 110, align: 'right' });
-      doc.text(value, cols.total, y, { width: 45, align: 'left' });
-      y = doc.y + 4;
-    };
-    totalsLabel('Total', money(data.totalAmount), true);
-    totalsLabel('Paid', money(data.paidAmount));
-    totalsLabel('Due', money(data.dueAmount));
-    doc.font('Helvetica').fillColor('#444').text(`Payment: ${data.paymentMethod}`, 50, y + 6);
-
-    // Footer
-    if (data.branding?.invoiceFooter) {
-      doc
-        .fontSize(9)
-        .fillColor('#888')
-        .text(data.branding.invoiceFooter, 50, 760, { align: 'center', width: 495 });
-    }
-    // Maker byline — customer-facing, so white-label tenants get a clean document.
-    if (!data.whiteLabeled) drawByline(doc);
-
+    doc.y = ROLL_PAD;
+    renderInvoice(doc, data);
     doc.end();
   });
 }

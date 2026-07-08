@@ -7,6 +7,8 @@ import { Product } from '../products/product.model';
 import { Tenant } from '../tenants/tenant.model';
 import { withTenant } from '../../db/tenantScope.plugin';
 import { withTransaction } from '../../db/withTransaction';
+import { nextSequence } from '../../db/sequence';
+import { INVOICE_SEQUENCE, formatInvoiceNo } from './invoiceNo';
 import { ApiError } from '../../utils/ApiError';
 import { buildSort } from '../../utils/validators';
 import { generateInvoicePdf, generateTablePdf } from '../../utils/pdf';
@@ -19,10 +21,14 @@ import {
   ListSalesQuery,
 } from './sale.validation';
 
-/** Raised when a batch can't satisfy a requested quantity — never oversell. */
+/**
+ * Raised when a batch can't satisfy a requested quantity — never oversell.
+ * Also raised when the batch doesn't belong to the sale's branch (same atomic
+ * guard), so the message speaks in terms of the branch.
+ */
 export class InsufficientStockError extends ApiError {
   constructor(public readonly batchId: string) {
-    super(409, 'Insufficient batch stock to complete the sale');
+    super(409, 'Insufficient batch stock in this branch to complete the sale');
   }
 }
 
@@ -64,9 +70,11 @@ async function finalizeInSession(
 
   const items = [];
   for (const line of input.items) {
-    // Atomic guard: only decrements if enough stock remains in THIS batch.
+    // Atomic guard: only decrements if enough stock remains in THIS batch, and
+    // the batch belongs to the branch the sale is billed against — a request
+    // can't consume another branch's stock.
     const batch = await Batch.findOneAndUpdate(
-      { _id: line.batchId, tenantId, quantityInStock: { $gte: line.qty } },
+      { _id: line.batchId, tenantId, branchId: input.branchId, quantityInStock: { $gte: line.qty } },
       { $inc: { quantityInStock: -line.qty } },
       { new: true, session },
     );
@@ -91,10 +99,16 @@ async function finalizeInSession(
     );
   }
 
+  // Sequential invoice number, claimed inside the transaction so an aborted
+  // sale never consumes one (gap-free per tenant; conflicts retry, see
+  // db/sequence.ts).
+  const invoiceNo = formatInvoiceNo(await nextSequence(tenantId, INVOICE_SEQUENCE, session));
+
   const [sale] = await Sale.create(
     [
       {
         tenantId,
+        invoiceNo,
         branchId: input.branchId,
         cashierId,
         customerId: input.customerId,
@@ -215,8 +229,11 @@ export const saleService = {
       customerName = customer?.name;
     }
 
+    // Pre-feature sales have no invoiceNo — fall back to a short id-derived code.
+    const displayNo = sale.invoiceNo ?? `#${String(sale._id).slice(-6).toUpperCase()}`;
+
     const pdf = await generateInvoicePdf({
-      invoiceNo: String(sale._id),
+      invoiceNo: displayNo,
       date: sale.createdAt,
       tenantName: tenant?.name ?? 'MediPOS',
       branding: tenant?.branding,
@@ -239,7 +256,7 @@ export const saleService = {
     return {
       buffer: pdf,
       key: `invoices/${tenantId}/${sale._id}.pdf`,
-      filename: `invoice-${String(sale._id).slice(-6).toUpperCase()}.pdf`,
+      filename: `invoice-${displayNo.replace(/^#/, '')}.pdf`,
     };
   },
 

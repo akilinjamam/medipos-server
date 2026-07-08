@@ -22,6 +22,8 @@ export type ReturnStatus = 'none' | 'partial' | 'full';
 export interface SaleDoc extends Document {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
+  /** Customer-facing sequential number (`INV-000042`); absent on pre-feature sales. */
+  invoiceNo?: string;
   branchId: Types.ObjectId;
   cashierId: Types.ObjectId;
   customerId?: Types.ObjectId;
@@ -57,6 +59,7 @@ const saleItemSchema = new Schema<SaleItem>(
 
 const saleSchema = new Schema<SaleDoc>(
   {
+    invoiceNo: { type: String },
     branchId: { type: Schema.Types.ObjectId, ref: 'Branch', required: true },
     cashierId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
@@ -89,6 +92,12 @@ saleSchema.index({ tenantId: 1, branchId: 1, createdAt: -1 });
 saleSchema.index(
   { tenantId: 1, clientUuid: 1 },
   { unique: true, partialFilterExpression: { clientUuid: { $type: 'string' } } },
+);
+// One invoice number per tenant. PARTIAL for the same reason as clientUuid:
+// pre-feature sales have no invoiceNo and must not collide as { tenant, null }.
+saleSchema.index(
+  { tenantId: 1, invoiceNo: 1 },
+  { unique: true, partialFilterExpression: { invoiceNo: { $type: 'string' } } },
 );
 
 export const Sale = model<SaleDoc>('Sale', saleSchema);
