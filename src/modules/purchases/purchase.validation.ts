@@ -31,6 +31,42 @@ export const listPurchasesQuerySchema = z.object({
   sortDir: sortDirSchema,
 });
 
+/**
+ * Return lines carry no prices — cost is snapshotted from the PO line on the
+ * server so a client can never inflate the credit.
+ */
+export const createPurchaseReturnSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        productId: objectId,
+        batchNo: z.string().min(1),
+        qty: z.number().int().positive(),
+      }),
+    )
+    .min(1),
+  reason: z.string().trim().min(1),
+});
+
+/** One supplier payment installment against a received PO. */
+export const recordPurchasePaymentSchema = z.object({
+  amount: z.number().positive(),
+  note: z.string().trim().min(1).optional(),
+});
+
+export const listPurchasePaymentsQuerySchema = z.object({
+  purchaseId: objectId.optional(),
+  supplierId: objectId.optional(),
+});
+
+export const listAllPurchaseReturnsQuerySchema = z.object({
+  supplierId: objectId.optional(),
+});
+
 export type CreatePurchaseInput = z.infer<typeof createPurchaseSchema>;
 export type UpdatePurchaseInput = z.infer<typeof updatePurchaseSchema>;
 export type ListPurchasesQuery = z.infer<typeof listPurchasesQuerySchema>;
+export type CreatePurchaseReturnInput = z.infer<typeof createPurchaseReturnSchema>;
+export type RecordPurchasePaymentInput = z.infer<typeof recordPurchasePaymentSchema>;
+export type ListPurchasePaymentsQuery = z.infer<typeof listPurchasePaymentsQuerySchema>;
+export type ListAllPurchaseReturnsQuery = z.infer<typeof listAllPurchaseReturnsQuerySchema>;

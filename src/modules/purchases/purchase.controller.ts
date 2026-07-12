@@ -2,8 +2,12 @@ import { Request, Response } from 'express';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { purchaseService } from './purchase.service';
 import {
+  createPurchaseReturnSchema,
   createPurchaseSchema,
+  listAllPurchaseReturnsQuerySchema,
+  listPurchasePaymentsQuerySchema,
   listPurchasesQuerySchema,
+  recordPurchasePaymentSchema,
   updatePurchaseSchema,
 } from './purchase.validation';
 
@@ -39,5 +43,34 @@ export const purchaseController = {
   cancel: asyncHandler(async (req: Request, res: Response) => {
     const purchase = await purchaseService.cancel(req.tenantId!, req.params.id);
     res.json({ data: purchase });
+  }),
+
+  listReturns: asyncHandler(async (req: Request, res: Response) => {
+    const returns = await purchaseService.listReturns(req.tenantId!, req.params.id);
+    res.json({ data: returns });
+  }),
+
+  createReturn: asyncHandler(async (req: Request, res: Response) => {
+    const input = createPurchaseReturnSchema.parse(req.body);
+    const purchaseReturn = await purchaseService.createReturn(req.tenantId!, req.params.id, input);
+    res.status(201).json({ data: purchaseReturn });
+  }),
+
+  listAllReturns: asyncHandler(async (req: Request, res: Response) => {
+    const query = listAllPurchaseReturnsQuerySchema.parse(req.query);
+    const returns = await purchaseService.listAllReturns(req.tenantId!, query);
+    res.json({ data: returns });
+  }),
+
+  listPayments: asyncHandler(async (req: Request, res: Response) => {
+    const query = listPurchasePaymentsQuerySchema.parse(req.query);
+    const payments = await purchaseService.listPayments(req.tenantId!, query);
+    res.json({ data: payments });
+  }),
+
+  recordPayment: asyncHandler(async (req: Request, res: Response) => {
+    const input = recordPurchasePaymentSchema.parse(req.body);
+    const payment = await purchaseService.recordPayment(req.tenantId!, req.params.id, input);
+    res.status(201).json({ data: payment });
   }),
 };

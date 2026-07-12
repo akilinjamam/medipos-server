@@ -14,7 +14,8 @@
     "lint": "eslint \"src/**/*.ts\"",
     "lint:fix": "eslint \"src/**/*.ts\" --fix",
     "format": "prettier --write \"src/**/*.{ts,json}\"",
-    "backfill:invoice-numbers": "tsx src/scripts/backfillInvoiceNumbers.ts"
+    "backfill:invoice-numbers": "tsx src/scripts/backfillInvoiceNumbers.ts",
+    "reconcile:supplier-dues": "tsx src/scripts/reconcileSupplierDues.ts"
   },
   "keywords": [
     "pharmacy",

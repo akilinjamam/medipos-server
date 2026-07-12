@@ -13,10 +13,16 @@ const router = Router();
 router.use(authenticate, requireActiveSubscription);
 
 router.get('/', requireRole('owner', 'manager'), purchaseController.list);
+// Static paths must come before '/:id' or Express matches them as an id.
+router.get('/payments', requireRole('owner', 'manager'), purchaseController.listPayments);
+router.get('/returns', requireRole('owner', 'manager'), purchaseController.listAllReturns);
 router.get('/:id', requireRole('owner', 'manager'), purchaseController.getById);
 router.post('/', requireRole('owner', 'manager'), purchaseController.create);
 router.patch('/:id', requireRole('owner', 'manager'), purchaseController.update);
 router.post('/:id/receive', requireRole('owner', 'manager'), purchaseController.receive);
 router.post('/:id/cancel', requireRole('owner', 'manager'), purchaseController.cancel);
+router.get('/:id/returns', requireRole('owner', 'manager'), purchaseController.listReturns);
+router.post('/:id/returns', requireRole('owner', 'manager'), purchaseController.createReturn);
+router.post('/:id/payments', requireRole('owner', 'manager'), purchaseController.recordPayment);
 
 export default router;
