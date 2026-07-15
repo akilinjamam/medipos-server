@@ -55,7 +55,7 @@ export function createApp(): Application {
     res.json({ status: 'ok', uptime: process.uptime() });
   });
   app.get('/', (_req, res) => {
-    res.json({ status: 'ok', message: 'welcome to Medipos Server...!' });
+    res.json({ status: 'ok', message: 'welcome to Medipos Server updated...!' });
   });
 
   // Maintenance switch (owner console): 503s tenant-facing routes while on;
