@@ -27,6 +27,3 @@ jobs:
 
             echo "Building..."
             npm run build
-
-            echo "Restarting server..."
-            pm2 restart medipos-server
