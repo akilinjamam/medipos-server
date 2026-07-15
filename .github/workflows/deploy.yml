@@ -27,3 +27,6 @@ jobs:
 
             echo "Building..."
             npm run build
+
+            echo "Restarting server..."
+            pm2 start dist/server.js --name medipos-server
