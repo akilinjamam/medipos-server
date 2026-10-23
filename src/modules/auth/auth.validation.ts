@@ -9,7 +9,7 @@ const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid id');
  * `tenantService.resolveByCodeOrId` maps it to the real `_id`. Codes max out
  * at 15 chars, so a 24-hex ObjectId is never ambiguous.
  */
-const tenantIdentifier = z.string().trim().min(3, 'Tenant code is required');
+const tenantIdentifier = z.string().trim().optional();
 
 /**
  * Public self-signup (POST /auth/signup): creates the tenant, its Main Branch

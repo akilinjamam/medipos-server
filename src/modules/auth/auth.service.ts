@@ -110,6 +110,11 @@ export const authService = {
     const passwordHash = await bcrypt.hash(input.password, SALT_ROUNDS);
     const plan: Plan = input.plan ?? 'silver';
 
+    const checkSamePhoneExists = await User.findOne({ phone: input.phone });
+
+    if (checkSamePhoneExists)
+      throw ApiError.conflict('this number is already registered. pleases try another');
+
     // Retry on the (unlikely) generated-code collision — the whole transaction
     // rolls back together, so regenerate and rerun it. A taken custom code is
     // the caller's problem and surfaces as a conflict instead (mirrors
@@ -176,7 +181,7 @@ export const authService = {
 
   async register(input: RegisterInput): Promise<AuthResult> {
     // input.tenantId may be the human-friendly code or a raw ObjectId.
-    const tenant = await tenantService.resolveByCodeOrId(input.tenantId);
+    const tenant = await tenantService.resolveByCodeOrId(input.tenantId as string);
     if (!tenant) throw ApiError.badRequest('Tenant does not exist');
 
     const passwordHash = await bcrypt.hash(input.password, SALT_ROUNDS);
@@ -205,13 +210,11 @@ export const authService = {
   async login(input: LoginInput): Promise<AuthResult> {
     // Resolve the typed tenant code (or legacy ObjectId) to the real _id; an
     // unknown tenant reads as bad credentials so codes can't be probed.
-    const tenant = await tenantService.resolveByCodeOrId(input.tenantId);
-    if (!tenant) throw ApiError.unauthorized('Invalid credentials');
+    // const tenant = await tenantService.resolveByCodeOrId(input.tenantId);
+    // if (!tenant) throw ApiError.unauthorized('Invalid credentials');
 
     // tenantId is part of the lookup, so no need for the tenant-scope plugin here.
-    const user = await User.findOne({ tenantId: tenant._id, phone: input.phone }).select(
-      '+passwordHash',
-    );
+    const user = await User.findOne({ phone: input.phone }).select('+passwordHash');
     if (!user || !user.isActive) throw ApiError.unauthorized('Invalid credentials');
 
     const ok = await bcrypt.compare(input.password, user.passwordHash);
