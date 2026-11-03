@@ -1,0 +1,15 @@
+version: '3.8'
+
+services:
+  medipos-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: medipos-server-container
+    ports:
+      - "3005:3005"  # <--- VPS port 3005 maps to container port 3005
+    environment:
+      - NODE_ENV=production
+    env_file:
+      - .env
+    restart: unless-stopped
