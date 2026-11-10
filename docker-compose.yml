@@ -7,7 +7,7 @@ services:
       dockerfile: Dockerfile
     container_name: mdps-s
     ports:
-      - "3000:3000"  # <--- VPS port 3000 maps to container port 3000
+      - "3000:3000"  # <--- VPS port 3000 maps to container port 3000 successfully
     environment:
       - NODE_ENV=production
     env_file:
