@@ -16,9 +16,9 @@ jobs:
       - name: Copy Files to VPS via SCP
         uses: appleboy/scp-action@master
         with:
-          host: ${{ secrets.HOST_ALT }}
-          username: ${{ secrets.USERNAME_ALT }}
-          key: ${{ secrets.SSH_KEY_ALT }}
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.SSH_KEY }}
           port: 22
           source: "."
           target: "/www/mdps-s"
@@ -26,9 +26,9 @@ jobs:
       - name: Build and Deploy via Docker Compose SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
-          host: ${{ secrets.HOST_ALT }}
-          username: ${{ secrets.USERNAME_ALT }}
-          key: ${{ secrets.SSH_KEY_ALT }}
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.SSH_KEY }}
           script: |
             cd /www/mdps-s
 
