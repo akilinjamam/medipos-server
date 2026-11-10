@@ -36,7 +36,7 @@ jobs:
             docker compose down
             docker compose up --build -d
             
-            # Clean up old unused images
+            # Clean up old unused images now...
             docker image prune -f
 
             echo "Deployment completed successfully!"
