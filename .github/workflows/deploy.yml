@@ -16,40 +16,27 @@ jobs:
       - name: Copy Files to VPS via SCP
         uses: appleboy/scp-action@master
         with:
-          host: ${{ secrets.HOST }}
-          username: ${{ secrets.USERNAME }}
-          key: ${{ secrets.SSH_KEY }}
+          host: ${{ secrets.HOST_ALT }}
+          username: ${{ secrets.USERNAME_ALT }}
+          key: ${{ secrets.SSH_KEY_ALT }}
           port: 22
           source: "."
-          target: "/www/medipos-server"
+          target: "/www/mdps-s"
 
-      - name: Build and Restart Application
+      - name: Build and Deploy via Docker Compose SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
-          host: ${{ secrets.HOST }}
-          username: ${{ secrets.USERNAME }}
-          key: ${{ secrets.SSH_KEY }}
-          port: 22
+          host: ${{ secrets.HOST_ALT }}
+          username: ${{ secrets.USERNAME_ALT }}
+          key: ${{ secrets.SSH_KEY_ALT }}
           script: |
-            cd /www/medipos-server
+            cd /www/mdps-s
 
-            echo "Installing dependencies..."
-            npm install
-
-            echo "Building application..."
-            npm run build
-
-            echo "Removing development dependencies..."
-            npm prune --omit=dev
-
-            echo "Restarting application..."
-
-            if pm2 describe medipos-server > /dev/null 2>&1; then
-              pm2 restart medipos-server
-            else
-              pm2 start npm --name "medipos-server" -- start
-            fi
-
-            pm2 save
+            echo "Pulling/rebuilding containers..."
+            docker compose down
+            docker compose up --build -d
+            
+            # Clean up old unused images
+            docker image prune -f
 
             echo "Deployment completed successfully!"
